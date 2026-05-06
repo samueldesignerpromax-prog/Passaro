@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Flappy Bird Style Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Courier New', monospace;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+            background: rgba(0, 0, 0, 0.2);
+            padding: 20px;
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+        }
+
+        canvas {
+            border: 3px solid #fff;
+            border-radius: 10px;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.3);
+            cursor: pointer;
+            display: block;
+        }
+
+        .score-board {
+            font-size: 32px;
+            font-weight: bold;
+            color: #fff;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px 30px;
+            border-radius: 50px;
+            backdrop-filter: blur(5px);
+        }
+
+        .instructions {
+            color: white;
+            text-align: center;
+            font-size: 14px;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 8px 15px;
+            border-radius: 20px;
+        }
+
+        @media (max-width: 600px) {
+            .score-board {
+                font-size: 24px;
+                padding: 8px 20px;
+            }
+            
+            .instructions {
+                font-size: 12px;
+            }
+            
+            .game-container {
+                padding: 10px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <div class="score-board">Pontuação: <span id="scoreValue">0</span></div>
+        <canvas id="gameCanvas"></canvas>
+        <div class="instructions">
+            🎮 Clique ou pressione Espaço para voar | Passe pelos canos para marcar pontos!
+        </div>
+    </div>
+
+    <script>
+        // ==================== CONFIGURAÇÕES DO JOGO ====================
+        
+        // Obtém o canvas e seu contexto para desenho
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreSpan = document.getElementById('scoreValue');
+        
+        // Define tamanho fixo do canvas para evitar problemas de redimensionamento
+        canvas.width = 800;
+        canvas.height = 600;
+        
+        const canvasWidth = canvas.width;
+        const canvasHeight = canvas.height;
+        
+        // ==================== CONSTANTES DO JOGO ====================
+        
+        const GRAVITY = 0.4;          // Força da gravidade
+        const JUMP_FORCE = -6.5;       // Força do pulo
+        const PIPE_WIDTH = 60;          // Largura dos canos
+        const PIPE_GAP = 150;           // Espaço entre os canos (gap)
+        const PIPE_SPACING = 300;       // Distância entre cada par de canos
+        const PIPE_SPEED = 2.5;         // Velocidade de movimento dos canos
+        const GROUND_HEIGHT = 80;        // Altura do chão
+        
+        // Configuração de dificuldade (incrementa gradualmente)
+        let difficultyMultiplier = 1;
+        let currentSpeed = PIPE_SPEED;
+        
+        // ==================== VARIÁVEIS DO JOGO ====================
+        
+        let gameRunning = true;          // Estado do jogo (true = jogando, false = game over)
+        let score = 0;                   // Pontuação atual
+        let frameCount = 0;              // Contador de frames (usado para spawn de canos)
+        
+        // Objeto do jogador
+        let player = {
+            x: canvasWidth * 0.2,        // Posição X fixa (20% da largura)
+            y: canvasHeight / 2,         // Posição Y inicial (centro)
+            width: 35,                   // Largura do jogador
+            height: 35,                 // Altura do jogador
+            velocityY: 0,               // Velocidade vertical (começa parado)
+            rotation: 0                 // Ângulo de rotação
+        };
+        
+        // Array para armazenar os canos
+        let pipes = [];
+        
+        // ==================== SONS ====================
+        
+        class SoundGenerator {
+            constructor() {
+                this.audioContext = null;
+                this.enabled = true;
+            }
+            
+            initAudio() {
+                if (!this.audioContext && this.enabled) {
+                    try {
+                        this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    } catch(e) {
+                        this.enabled = false;
+                    }
+                }
+            }
+            
+            playJump() {
+                if (!this.enabled || !this.audioContext) return;
+                try {
+                    const oscillator = this.audioContext.createOscillator();
+                    const gainNode = this.audioContext.createGain();
+                    oscillator.connect(gainNode);
+                    gainNode.connect(this.audioContext.destination);
+                    oscillator.frequency.value = 523.25;
+                    gainNode.gain.value = 0.2;
+                    oscillator.start();
+                    gainNode.gain.exponentialRampToValueAtTime(0.00001, this.audioContext.currentTime + 0.3);
+                    oscillator.stop(this.audioContext.currentTime + 0.3);
+                } catch(e) {}
+            }
+            
+            playGameOver() {
+                if (!this.enabled || !this.audioContext) return;
+                try {
+                    const oscillator = this.audioContext.createOscillator();
+                    const gainNode = this.audioContext.createGain();
+                    oscillator.connect(gainNode);
+                    gainNode.connect(this.audioContext.destination);
+                    oscillator.frequency.value = 220;
+                    gainNode.gain.value = 0.2;
+                    oscillator.start();
+                    gainNode.gain.exponentialRampToValueAtTime(0.00001, this.audioContext.currentTime + 0.5);
+                    oscillator.stop(this.audioContext.currentTime + 0.5);
+                } catch(e) {}
+            }
+            
+            playScore() {
+                if (!this.enabled || !this.audioContext) return;
+                try {
+                    const oscillator = this.audioContext.createOscillator();
+                    const gainNode = this.audioContext.createGain();
+                    oscillator.connect(gainNode);
+                    gainNode.connect(this.audioContext.destination);
+                    oscillator.frequency.value = 659.25;
+                    gainNode.gain.value = 0.15;
+                    oscillator.start();
+                    gainNode.gain.exponentialRampToValueAtTime(0.00001, this.audioContext.currentTime + 0.2);
+                    oscillator.stop(this.audioContext.currentTime + 0.2);
+                } catch(e) {}
+            }
+        }
+        
+        const sounds = new SoundGenerator();
+        
+        // ==================== FUNÇÕES DO JOGO ====================
+        
+        // Atualiza o display da pontuação
+        function updateScoreDisplay() {
+            if (scoreSpan) {
+                scoreSpan.textContent = score;
+            }
+        }
+        
+        // Cria um novo par de canos
+        function createPipe(x) {
+            const minGapY = 80;
+            const maxGapY = canvasHeight - GROUND_HEIGHT - PIPE_GAP - 50;
+            const gapY = Math.random() * (maxGapY - minGapY) + minGapY;
+            
+            pipes.push({
+                x: x,
+                width: PIPE_WIDTH,
+                gapY: gapY,
+                gapHeight: PIPE_GAP,
+                counted: false
+            });
+        }
+        
+        // Reinicia o jogo
+        function restartGame() {
+            gameRunning = true;
+            score = 0;
+            frameCount = 0;
+            difficultyMultiplier = 1;
+            currentSpeed = PIPE_SPEED;
+            
+            // Reinicia o jogador - PARADO no centro
+            player = {
+                x: canvasWidth * 0.2,
+                y: canvasHeight / 2 - 17.5, // Centraliza perfeitamente
+                width: 35,
+                height: 35,
+                velocityY: 0,  // Velocidade ZERO - não cai
+                rotation: 0
+            };
+            
+            // Limpa os canos
+            pipes = [];
+            
+            // Cria os primeiros canos
+            for(let i = 0; i < 3; i++) {
+                createPipe(canvasWidth + (i * PIPE_SPACING));
+            }
+            
+            // Atualiza pontuação
+            updateScoreDisplay();
+        }
+        
+        // Função de pulo
+        function jump() {
+            if (!gameRunning) return;
+            
+            player.velocityY = JUMP_FORCE;
+            player.rotation = -0.5;
+            sounds.playJump();
+        }
+        
+        // Detecta colisões
+        function detectCollision() {
+            // Colisão com o chão
+            if (player.y + player.height > canvasHeight - GROUND_HEIGHT) {
+                return true;
+            }
+            
+            // Colisão com o teto
+            if (player.y < 0) {
+                return true;
+            }
+            
+            // Colisão com os canos
+            for(let pipe of pipes) {
+                if (player.x + player.width > pipe.x && player.x < pipe.x + pipe.width) {
+                    if (player.y < pipe.gapY || player.y + player.height > pipe.gapY + pipe.gapHeight) {
+                        return true;
+                    }
+                }
+            }
+            
+            return false;
+        }
+        
+        // Atualiza a lógica do jogo
+        function updateGame() {
+            if (!gameRunning) return;
+            
+            // Aplica gravidade apenas se o jogo estiver rodando
+            player.velocityY += GRAVITY;
+            player.y += player.velocityY;
+            
+            // Rotação suave
+            player.rotation = Math.min(Math.max(player.velocityY * 0.1, -0.8), 0.8);
+            
+            // Move os canos
+            for(let i = 0; i < pipes.length; i++) {
+                pipes[i].x -= currentSpeed;
+            }
+            
+            // Remove canos que saíram
+            pipes = pipes.filter(pipe => pipe.x + PIPE_WIDTH > 0);
+            
+            // Cria novos canos
+            frameCount++;
+            const spawnInterval = Math.max(100, Math.floor(160 / difficultyMultiplier));
+            if (frameCount >= spawnInterval) {
+                frameCount = 0;
+                createPipe(canvasWidth);
+            }
+            
+            // Verifica pontuação
+            for(let i = 0; i < pipes.length; i++) {
+                const pipe = pipes[i];
+                if (!pipe.counted && player.x > pipe.x + pipe.width) {
+                    pipe.counted = true;
+                    score++;
+                    updateScoreDisplay();
+                    sounds.playScore();
+                    
+                    // Aumenta dificuldade
+                    if (score % 5 === 0 && score > 0) {
+                        difficultyMultiplier = Math.min(2, 1 + (score / 100));
+                        currentSpeed = PIPE_SPEED * difficultyMultiplier;
+                    }
+                }
+            }
+            
+            // Verifica colisão
+            if (detectCollision()) {
+                gameRunning = false;
+                sounds.playGameOver();
+            }
+        }
+        
+        // ==================== RENDERIZAÇÃO ====================
+        
+        function drawSky() {
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvasHeight);
+            gradient.addColorStop(0, '#87CEEB');
+            gradient.addColorStop(1, '#98D8E8');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+            
+            // Nuvens
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+            for(let i = 0; i < 3; i++) {
+                const cloudX = (Date.now() * 0.03 + i * 300) % (canvasWidth + 200) - 100;
+                ctx.beginPath();
+                ctx.arc(cloudX, 70, 35, 0, Math.PI * 2);
+                ctx.arc(cloudX + 30, 55, 30, 0, Math.PI * 2);
+                ctx.arc(cloudX - 30, 55, 30, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        
+        function drawGround() {
+            // Chão
+            ctx.fillStyle = '#8B5A2B';
+            ctx.fillRect(0, canvasHeight - GROUND_HEIGHT, canvasWidth, GROUND_HEIGHT);
+            
+            // Grama
+            ctx.fillStyle = '#6B3E1E';
+            for(let i = 0; i < canvasWidth; i += 20) {
+                ctx.fillRect(i, canvasHeight - GROUND_HEIGHT, 10, 5);
+            }
+            
+            // Borda superior
+            ctx.fillStyle = '#4CAF50';
+            ctx.fillRect(0, canvasHeight - GROUND_HEIGHT - 5, canvasWidth, 5);
+        }
+        
+        function drawPipes() {
+            for(let pipe of pipes) {
+                // Cano superior
+                ctx.fillStyle = '#228B22';
+                ctx.fillRect(pipe.x, 0, pipe.width, pipe.gapY);
+                
+                // Detalhe do cano superior
+                ctx.fillStyle = '#1E6B1E';
+                ctx.fillRect(pipe.x - 5, pipe.gapY - 30, pipe.width + 10, 30);
+                ctx.fillStyle = '#2E8B2E';
+                ctx.fillRect(pipe.x - 2, pipe.gapY - 25, pipe.width + 4, 20);
+                
+                // Cano inferior
+                const bottomPipeY = pipe.gapY + pipe.gapHeight;
+                ctx.fillStyle = '#228B22';
+                ctx.fillRect(pipe.x, bottomPipeY, pipe.width, canvasHeight - bottomPipeY - GROUND_HEIGHT);
+                
+                // Detalhe do cano inferior
+                ctx.fillStyle = '#1E6B1E';
+                ctx.fillRect(pipe.x - 5, bottomPipeY, pipe.width + 10, 30);
+                ctx.fillStyle = '#2E8B2E';
+                ctx.fillRect(pipe.x - 2, bottomPipeY + 5, pipe.width + 4, 20);
+            }
+        }
+        
+        function drawPlayer() {
+            ctx.save();
+            ctx.translate(player.x + player.width/2, player.y + player.height/2);
+            ctx.rotate(player.rotation);
+            
+            // Corpo
+            const gradient = ctx.createRadialGradient(-8, -8, 0, 0, 0, 20);
+            gradient.addColorStop(0, '#FFD700');
+            gradient.addColorStop(1, '#FFA500');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(-player.width/2, -player.height/2, player.width, player.height);
+            
+            // Olho
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(player.width/4, -player.height/6, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'black';
+            ctx.beginPath();
+            ctx.arc(player.width/4 + 1, -player.height/6 - 1, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(player.width/4 + 2, -player.height/6 - 2, 1, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Bico
+            ctx.fillStyle = '#FF6B00';
+            ctx.beginPath();
+            ctx.moveTo(player.width/2, -player.height/6);
+            ctx.lineTo(player.width/2 + 12, -player.height/6);
+            ctx.lineTo(player.width/2, -player.height/12);
+            ctx.fill();
+            
+            // Asa
+            ctx.fillStyle = '#FF8C00';
+            ctx.beginPath();
+            ctx.moveTo(-player.width/6, 0);
+            ctx.quadraticCurveTo(0, player.height/3, player.width/6, player.height/4);
+            ctx.fill();
+            
+            ctx.restore();
+        }
+        
+        function drawGameOverlay() {
+            if (!gameRunning) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+                ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+                
+                ctx.fillStyle = '#FF4444';
+                ctx.font = `bold ${Math.floor(canvasWidth * 0.07)}px 'Courier New', monospace`;
+                ctx.textAlign = 'center';
+                ctx.fillText('GAME OVER', canvasWidth/2, canvasHeight/2 - 60);
+                
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = `${Math.floor(canvasWidth * 0.045)}px 'Courier New', monospace`;
+                ctx.fillText(`Pontuação: ${score}`, canvasWidth/2, canvasHeight/2);
+                
+                ctx.fillStyle = '#4CAF50';
+                const buttonWidth = 200;
+                const buttonHeight = 50;
+                const buttonX = canvasWidth/2 - buttonWidth/2;
+                const buttonY = canvasHeight/2 + 50;
+                ctx.fillRect(buttonX, buttonY, buttonWidth, buttonHeight);
+                
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = `${Math.floor(canvasWidth * 0.04)}px 'Courier New', monospace`;
+                ctx.fillText('REINICIAR', canvasWidth/2, buttonY + 35);
+            }
+        }
+        
+        function drawScoreInGame() {
+            // Desenha pontuação extra no canvas para garantir visibilidade
+            ctx.font = `bold ${Math.floor(canvasWidth * 0.06)}px 'Courier New', monospace`;
+            ctx.fillStyle = '#FFFFFF';
+            ctx.shadowBlur = 4;
+            ctx.shadowColor = 'black';
+            ctx.fillText(score, canvasWidth - 60, 60);
+            ctx.shadowBlur = 0;
+        }
+        
+        function draw() {
+            drawSky();
+            drawPipes();
+            drawGround();
+            drawPlayer();
+            drawScoreInGame();
+            drawGameOverlay();
+        }
+        
+        // ==================== EVENTOS ====================
+        
+        function handleCanvasClick(e) {
+            e.preventDefault();
+            if (!gameRunning) {
+                // Verifica se clicou no botão reiniciar
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = canvas.width / rect.width;
+                const scaleY = canvas.height / rect.height;
+                
+                let mouseX, mouseY;
+                if (e.touches) {
+                    mouseX = (e.touches[0].clientX - rect.left) * scaleX;
+                    mouseY = (e.touches[0].clientY - rect.top) * scaleY;
+                } else {
+                    mouseX = (e.clientX - rect.left) * scaleX;
+                    mouseY = (e.clientY - rect.top) * scaleY;
+                }
+                
+                const buttonWidth = 200;
+                const buttonHeight = 50;
+                const buttonX = canvasWidth/2 - buttonWidth/2;
+                const buttonY = canvasHeight/2 + 50;
+                
+                if (mouseX >= buttonX && mouseX <= buttonX + buttonWidth &&
+                    mouseY >= buttonY && mouseY <= buttonY + buttonHeight) {
+                    restartGame();
+                }
+            } else {
+                jump();
+            }
+        }
+        
+        function handleKeydown(e) {
+            if (e.code === 'Space' || e.code === 'ArrowUp') {
+                e.preventDefault();
+                if (gameRunning) {
+                    jump();
+                }
+            } else if (e.code === 'KeyR') {
+                e.preventDefault();
+                if (!gameRunning) {
+                    restartGame();
+                }
+            }
+        }
+        
+        function handleTouch(e) {
+            e.preventDefault();
+            if (!gameRunning) {
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = canvas.width / rect.width;
+                const scaleY = canvas.height / rect.height;
+                
+                const touchX = (e.touches[0].clientX - rect.left) * scaleX;
+                const touchY = (e.touches[0].clientY - rect.top) * scaleY;
+                
+                const buttonWidth = 200;
+                const buttonHeight = 50;
+                const buttonX = canvasWidth/2 - buttonWidth/2;
+                const buttonY = canvasHeight/2 + 50;
+                
+                if (touchX >= buttonX && touchX <= buttonX + buttonWidth &&
+                    touchY >= buttonY && touchY <= buttonY + buttonHeight) {
+                    restartGame();
+                }
+            } else {
+                jump();
+            }
+        }
+        
+        // ==================== INICIALIZAÇÃO ====================
+        
+        canvas.addEventListener('click', handleCanvasClick);
+        canvas.addEventListener('touchstart', handleTouch);
+        window.addEventListener('keydown', handleKeydown);
+        
+        // Previne scroll da página
+        window.addEventListener('keydown', function(e) {
+            if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyR') {
+                e.preventDefault();
+            }
+        });
+        
+        // Inicializa o áudio
+        document.body.addEventListener('click', () => {
+            sounds.initAudio();
+        }, { once: true });
+        
+        // Inicia o jogo
+        restartGame();
+        
+        // Game loop
+        function gameLoop() {
+            updateGame();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        gameLoop();
+        
+        console.log('Jogo inicializado - Pássaro começa PARADO no centro!');
+    </script>
+</body>
+</html>
